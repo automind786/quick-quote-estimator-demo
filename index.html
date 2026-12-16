@@ -1,0 +1,151 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>QuickQuote & Bill Estimator</title>
+<style>
+:root{color-scheme:light;--bg:#f7edef;--card:#fff;--ink:#1c2440;--mute:#5d6379;--line:#d9cdd3;--blue:#1f4480;--pink:#a93654;--wa:#0b7a4b}
+@media(prefers-color-scheme:dark){:root{color-scheme:dark;--bg:#141827;--card:#1e2336;--ink:#eef0f8;--mute:#a9afc6;--line:#3a4160;--blue:#9dbcf5;--pink:#f08ca4}}
+*{box-sizing:border-box;margin:0}
+body{background:var(--bg);color:var(--ink);font:16px/1.45 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}
+main{max-width:480px;margin:auto;padding:16px 14px calc(140px + env(safe-area-inset-bottom))}
+.badge{display:inline-block;font-size:12px;color:var(--pink);border:1px solid;border-radius:99px;padding:2px 10px}
+h1{font-size:28px;line-height:1.15;margin:10px 0 16px;color:var(--blue);letter-spacing:-.02em}
+section{background:var(--card);border-radius:14px;padding:14px;margin-bottom:12px}
+h2{font-size:17px;margin-bottom:10px}
+label{display:block;font-size:14px;color:var(--mute);min-width:0}
+input[type=text],input[type=number]{display:block;width:100%;min-width:0;height:48px;margin:4px 0 10px;padding:0 12px;font:inherit;color:var(--ink);background:transparent;border:1px solid var(--line);border-radius:10px}
+:focus-visible{outline:3px solid var(--pink);outline-offset:1px}
+.item{border-bottom:1px dashed var(--line);margin-bottom:12px;padding-bottom:8px}
+.nums{display:grid;grid-template-columns:1fr 1.4fr;gap:10px}
+.foot{display:flex;justify-content:space-between;align-items:center}
+button{min-height:48px;font:600 16px system-ui,sans-serif;border-radius:10px;border:1px solid var(--blue);background:transparent;color:var(--blue);cursor:pointer;padding:0 14px}
+.del{border:0;color:var(--pink)}
+.wide{width:100%}
+.toggle{display:flex;align-items:center;gap:10px;min-height:48px;color:var(--ink);font-size:16px}
+.toggle input{width:24px;height:24px;accent-color:var(--blue)}
+.row{display:flex;justify-content:space-between;gap:12px;padding:3px 0;overflow-wrap:anywhere}
+[hidden]{display:none!important}
+.bar{position:fixed;bottom:0;left:0;right:0;background:var(--card);border-top:3px solid var(--pink);padding:10px 14px calc(10px + env(safe-area-inset-bottom))}
+.bar>*{max-width:452px;margin-inline:auto}
+.total{font-size:22px;font-weight:700;margin-bottom:8px;font-variant-numeric:tabular-nums}
+#send{display:block;width:100%;background:var(--wa);border-color:var(--wa);color:#fff}
+#msg{color:var(--pink);font-size:14px}
+</style>
+</head>
+<body>
+<main>
+<span class="badge">Sample Demo Tool</span>
+<h1>QuickQuote & Bill Estimator</h1>
+
+<section>
+<label>Your business name<input type="text" id="biz" placeholder="e.g. Sharma Electricals, Vaishali Nagar"></label>
+<label>Customer name<input type="text" id="cust" placeholder="e.g. Priya ji"></label>
+</section>
+
+<section>
+<h2>Services and items</h2>
+<div id="items"></div>
+<button class="wide" id="add">+ Add item</button>
+</section>
+
+<section>
+<label class="toggle"><input type="checkbox" id="dOn">Add discount</label>
+<label id="dBox" hidden>Discount (%)<input type="number" id="disc" min="0" max="100" inputmode="decimal" value="5"></label>
+<label class="toggle"><input type="checkbox" id="gOn">Add GST</label>
+<label id="gBox" hidden>GST rate (%)<input type="number" id="gst" min="0" max="100" inputmode="decimal" value="18"></label>
+</section>
+
+<section aria-live="polite">
+<div class="row"><span>Subtotal</span><span id="sub"></span></div>
+<div class="row" id="dRow" hidden><span>Discount</span><span id="dAmt"></span></div>
+<div class="row" id="gRow" hidden><span>GST</span><span id="gAmt"></span></div>
+</section>
+
+<button class="wide" id="reset">Reset / New Quote</button>
+</main>
+
+<div class="bar">
+<div class="row total"><span>Grand Total</span><span id="grand"></span></div>
+<div><p id="msg" role="alert"></p><button id="send">Send Quote on WhatsApp</button></div>
+</div>
+
+<script>
+const WHATSAPP_NUMBER = "919800000000"; // country code + number, digits only
+const $ = id => document.getElementById(id);
+const money = n => "₹" + n.toLocaleString("en-IN", {minimumFractionDigits:2, maximumFractionDigits:2});
+const num = (v, max = 1e9) => Math.min(Math.max(parseFloat(v) || 0, 0), max);
+const round = n => Math.round(n * 100) / 100;
+
+function addItem(){
+  const d = document.createElement("div");
+  d.className = "item";
+  d.innerHTML = `<label>Item or service<input type="text" class="name" placeholder="e.g. Fan installation"></label>
+  <div class="nums"><label>Quantity<input type="number" class="qty" min="0" inputmode="decimal" value="1"></label>
+  <label>Rate (₹)<input type="number" class="rate" min="0" inputmode="decimal" placeholder="0"></label></div>
+  <div class="foot"><strong class="amt"></strong><button class="del">Remove</button></div>`;
+  d.querySelector(".del").onclick = () => { d.remove(); if(!$("items").children.length) addItem(); calc(); };
+  $("items").append(d);
+  calc();
+}
+
+function calc(){
+  const items = [...document.querySelectorAll(".item")].map(d => {
+    const q = s => d.querySelector(s);
+    const it = {name:q(".name").value.trim(), qty:num(q(".qty").value), rate:num(q(".rate").value)};
+    it.amt = round(it.qty * it.rate);
+    q(".amt").textContent = money(it.amt);
+    return it;
+  });
+  const sub = round(items.reduce((s, i) => s + i.amt, 0));
+  const dp = $("dOn").checked ? num($("disc").value, 100) : 0;
+  const gp = $("gOn").checked ? num($("gst").value, 100) : 0;
+  const disc = round(sub * dp / 100);
+  const gst = round((sub - disc) * gp / 100);
+  const total = round(sub - disc + gst);
+  $("dBox").hidden = $("dRow").hidden = !$("dOn").checked;
+  $("gBox").hidden = $("gRow").hidden = !$("gOn").checked;
+  $("sub").textContent = money(sub);
+  $("dAmt").textContent = "− " + money(disc);
+  $("gAmt").textContent = money(gst);
+  $("grand").textContent = money(total);
+  $("msg").textContent = "";
+  return {items, sub, dp, gp, disc, gst, total};
+}
+
+$("send").onclick = () => {
+  const r = calc();
+  const used = r.items.filter(i => i.amt > 0);
+  if(!used.length){ $("msg").textContent = "Add at least one item with a quantity and rate."; return; }
+  const lines = [
+    `*${$("biz").value.trim() || "Estimate"}*`,
+    `Quote for: ${$("cust").value.trim() || "Customer"}`,
+    `Date: ${new Date().toLocaleDateString("en-IN")}`, "",
+    ...used.map((i, n) => `${n+1}. ${i.name || "Item"}\n    ${i.qty} × ${money(i.rate)} = ${money(i.amt)}`),
+    "", `Subtotal: ${money(r.sub)}`
+  ];
+  if(r.dp) lines.push(`Discount (${r.dp}%): − ${money(r.disc)}`);
+  if(r.gp) lines.push(`GST (${r.gp}%): ${money(r.gst)}`);
+  lines.push(`*Grand Total: ${money(r.total)}*`, "", "Thank you!");
+  location.href = `https://wa.me/${WHATSAPP_NUMBER}?text=${encodeURIComponent(lines.join("\n"))}`;
+};
+
+let armed;
+function disarm(){ clearTimeout(armed); armed = 0; $("reset").textContent = "Reset / New Quote"; }
+$("reset").onclick = () => {
+  if(!armed){ $("reset").textContent = "Tap again to clear this quote"; armed = setTimeout(disarm, 3000); return; }
+  disarm();
+  $("cust").value = "";
+  $("dOn").checked = $("gOn").checked = false;
+  $("disc").value = 5; $("gst").value = 18;
+  $("items").innerHTML = "";
+  addItem();
+  scrollTo(0, 0);
+};
+$("add").onclick = addItem;
+document.addEventListener("input", calc);
+addItem();
+</script>
+</body>
+</html>
